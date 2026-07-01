@@ -23,7 +23,6 @@ OUTPUT_DIR = "./hasil_training_wav2vec2"
 
 print("⌛ Loading dataset dan membuat vocab...")
 df = pd.read_csv(METADATA_CSV)
-# Gabungkan path folder dengan nama file
 df['audio'] = df['file_name'].apply(lambda x: os.path.join(AUDIO_DIR, x))
 
 # Buat objek Dataset dari Hugging Face
@@ -53,7 +52,7 @@ tokenizer = Wav2Vec2CTCTokenizer("./vocab.json", unk_token="[UNK]", pad_token="[
 feature_extractor = Wav2Vec2FeatureExtractor(feature_size=1, sampling_rate=16000, padding_value=0.0, do_normalize=True, return_attention_mask=False)
 processor = Wav2Vec2Processor(feature_extractor=feature_extractor, tokenizer=tokenizer)
 
-# 4. Fungsi Preprocessing Audio (Versi Baru yang Kompatibel)
+# 4. Fungsi Preprocessing Audio
 def prepare_dataset(batch):
     # Load audio menggunakan librosa pada 16kHz
     audio_input, _ = librosa.load(batch["audio"], sr=16000)
@@ -61,12 +60,12 @@ def prepare_dataset(batch):
     # Proses input audio
     batch["input_values"] = processor(audio_input, sampling_rate=16000).input_values[0]
     
-    # Proses teks target (LANGSUNG tanpa as_target_processor)
+    # Proses teks target secara langsung
     batch["labels"] = processor(text=batch["text"]).input_ids
     return batch
 
 print("⌛ Memproses audio ke format matriks (ini butuh waktu beberapa menit)...")
-# Ubah audio menjadi bentuk input_values yang dipahami Wav2Vec2
+# FIX 1: MENGEKSEKUSI PREPROCESS DATA DAN MENGHAPUS KOLOM LAMA YANG TIDAK COCOK DENGAN MODEL
 dataset = dataset.map(prepare_dataset, remove_columns=dataset.column_names)
 
 # Split data: 90% Training, 10% Evaluasi
@@ -84,8 +83,8 @@ class DataCollatorCTCWithPadding:
 
         batch = self.processor.pad(input_features, padding=self.padding, return_tensors="pt")
         
-        with self.processor.as_target_processor():
-            labels_batch = self.processor.pad(label_features, padding=self.padding, return_tensors="pt")
+        # FIX 2: MENGHAPUS as_target_processor() YANG USANG DI DALAM DATA COLLATOR
+        labels_batch = self.processor.pad(labels=label_features, padding=self.padding, return_tensors="pt")
 
         # Ganti padding token dengan -100 agar diabaikan oleh Loss Function PyTorch
         labels = labels_batch["input_ids"].masked_fill(labels_batch.attention_mask == 0, -100)
@@ -111,11 +110,10 @@ print(f"🚀 Training berjalan menggunakan Device: {device.upper()}")
 # 7. Konfigurasi Parameter Training
 training_args = TrainingArguments(
     output_dir=OUTPUT_DIR,
-    group_by_length=True,
-    per_device_train_batch_size=4,  # Perkecil jika VRAM/RAM tidak kuat
-    evaluation_strategy="steps",
-    num_train_epochs=30,            # Kamu bisa naikkan ke 50-100 jika masih kurang akurat
-    fp16=torch.cuda.is_available(), # Gunakan fp16 jika pakai GPU
+    per_device_train_batch_size=4,  
+    eval_strategy="steps",          
+    num_train_epochs=30,            
+    fp16=torch.cuda.is_available(), 
     save_steps=100,
     eval_steps=100,
     logging_steps=10,
@@ -130,10 +128,10 @@ trainer = Trainer(
     model=model,
     data_collator=data_collator,
     args=training_args,
-    compute_metrics=None, # Opsional: bisa ditambah Word Error Rate (WER) nanti
+    compute_metrics=None, 
     train_dataset=dataset_split["train"],
     eval_dataset=dataset_split["test"],
-    tokenizer=processor.feature_extractor,
+    processing_class=processor.feature_extractor,
 )
 
 print("🏋️ Mulai proses training AI...")
